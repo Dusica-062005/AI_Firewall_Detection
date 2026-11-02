@@ -1,13 +1,6 @@
-import { applyCaption, liveSocketUrl, toPcm16 } from './live-call.service';
+import { liveSocketUrl, toPcm16 } from './live-call.service';
 
-describe('live captions helpers', () => {
-  it('adds new caption lines in order and replaces corrected ones', () => {
-    let lines = applyCaption([], { index: 1, text: 'second', withheld: false });
-    lines = applyCaption(lines, { index: 0, text: 'my ID is P nine four', withheld: false });
-    lines = applyCaption(lines, { index: 0, text: 'my ID is [PATIENT_ID_1]', withheld: false });
-    expect(lines.map((l) => l.text)).toEqual(['my ID is [PATIENT_ID_1]', 'second']);
-  });
-
+describe('live call helpers', () => {
   it('resamples to 16 kHz 16-bit PCM and clips out-of-range samples', () => {
     const pcm = toPcm16(new Float32Array([0, 0.5, 1, 2, -2, -1]), 48000);
     expect(pcm.length).toBe(2);

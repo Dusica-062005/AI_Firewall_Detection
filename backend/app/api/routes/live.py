@@ -1,21 +1,20 @@
-"""Live redacted captions over a WebSocket: /api/live.
+"""Live calls over a WebSocket: /api/live.
 
 Protocol (JSON text frames, plus binary audio frames):
 
     client -> {"type": "start", "profile": "standard", "channel": "voice", "mode": "full", "bleep": true}
-    server -> {"type": "ready", "chunk_seconds": 4.0, "max_seconds": 300}
+    server -> {"type": "ready", "max_seconds": 300}
     client -> binary frames: 16 kHz mono 16-bit little-endian PCM, any size
-    server -> {"type": "caption", "index": 0, "text": "my name is [PERSON_1]", "withheld": false}
-    server -> {"type": "status", "seconds": 12.0}
+    server -> {"type": "status", "seconds": 12.0}            (about once per second of audio)
     client -> {"type": "stop"}
     server -> {"type": "progress", "stage": "transcribing" | "protecting" | "protected" | "local_ai" | "cloud"}
               ("protected" also carries "decision" and the final "redacted_transcript")
     server -> {"type": "result", "result": <AudioProcessResult>}   (the normal pipeline, once)
     server -> {"type": "error", "code": "...", "message": "..."}   (then the socket closes)
 
-Captions are a local preview: they are never sent to the cloud, stored or audited. Only the
-final pass runs the router, receipts and (if allowed) the cloud handoff. If the client
-disconnects before "stop", nothing is processed and the audio is dropped.
+There is no live transcription: during the call the audio is only held in memory. Only after
+"stop" is it transcribed and run through the router, receipts and (if allowed) the cloud
+handoff. If the client disconnects before "stop", nothing is processed and the audio is dropped.
 """
 
 from __future__ import annotations
@@ -25,18 +24,14 @@ import os
 import tempfile
 from pathlib import Path
 
-import regex
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
 from app.api.errors import ApiError
 from app.api.routes.audio import finish_audio_call
-from app.audio.live import LiveLimitError, LiveSession
+from app.audio.live import LiveCall, LiveLimitError
 from app.audio.transcriber import TranscriptionError
 from app.container import Container
-from app.detection.normalizer import map_span, normalize_numbers
-from app.policy.dial import dial_protects
-from app.policy.models import Action
 from app.schemas.requests import ProcessingMode
 
 logger = logging.getLogger(__name__)
@@ -44,42 +39,6 @@ router = APIRouter(tags=["live"])
 
 PROFILE_MAX = 40
 CHANNELS = {"voice", "chat", "email", "sms"}
-
-
-LONG_NUMBER = regex.compile(r"\d(?:[\s,.\-]*\d)+")
-LONG_NUMBER_DIGITS = 5
-
-
-def number_spans(text: str) -> list[tuple[int, int, str]]:
-    """Every run of 5+ digits (typed or spoken), mapped back to ``text``.
-
-    Captions come from short chunks, where speech-to-text can drop a digit and a recognizer then
-    misses the number. Captions are only a preview, so they hide every long number regardless.
-    """
-    n = normalize_numbers(text)
-    spans = []
-    for m in LONG_NUMBER.finditer(n.text):
-        if sum(c.isdigit() for c in m.group()) >= LONG_NUMBER_DIGITS:
-            start, end = map_span(n, m.start(), m.end()) if n.changed else m.span()
-            spans.append((start, end, "NUMBER"))
-    return spans
-
-
-def make_protector(container: Container, profile: str, channel: str, dial: str):
-    """Hide what the final pass would tokenize (non-ALLOW entities plus what the dial protects),
-    and, stricter than the final pass, every long number."""
-    settings = container.settings
-
-    def protect(text: str) -> list[tuple[int, int, str]]:
-        entities = container.analyzer.analyze(text, normalize=settings.normalize_numbers)
-        decision = container.firewall.engine.evaluate(entities, container.policy_repository.list(), profile, channel)
-        return [
-            (d.entity.start, d.entity.end, d.entity.entity_type)
-            for d in decision.entity_decisions
-            if d.action is not Action.ALLOW or dial_protects(dial, d.entity.entity_type)
-        ] + number_spans(text)
-
-    return protect
 
 
 async def _error(ws: WebSocket, code: str, message: str) -> None:
@@ -119,46 +78,36 @@ async def live(ws: WebSocket) -> None:
         await _error(ws, "UNKNOWN_PROFILE", f"Unknown policy profile '{profile}'.")
         return
 
-    dial = container.controls.get().dial
-    session = LiveSession(
-        container.transcriber.transcribe_array, make_protector(container, profile, channel, dial),
-        settings.live_chunk_seconds, settings.live_window_chunks, settings.max_audio_seconds,
-    )
-    await ws.send_json({"type": "ready", "chunk_seconds": settings.live_chunk_seconds,
-                        "max_seconds": settings.max_audio_seconds, "local_only": True})
+    call = LiveCall(settings.max_audio_seconds)
+    await ws.send_json({"type": "ready", "max_seconds": settings.max_audio_seconds})
 
+    reported = 0
     try:
         while True:
             message = await ws.receive()
             if message["type"] == "websocket.disconnect":
-                return  # nothing is processed; the audio is dropped with the session
+                return  # nothing is processed; the audio is dropped with the call
             if message.get("bytes") is not None:
-                session.add_audio(message["bytes"])
-                while session.has_chunk():
-                    for update in await run_in_threadpool(session.process_next):
-                        await ws.send_json(update.as_message())
-                    await ws.send_json({"type": "status", "seconds": session.seconds})
+                call.add_audio(message["bytes"])
+                if int(call.seconds) > reported:
+                    reported = int(call.seconds)
+                    await ws.send_json({"type": "status", "seconds": call.seconds})
             elif message.get("text") is not None and '"stop"' in message["text"]:
                 break
-        for update in await run_in_threadpool(session.process_next, True):
-            await ws.send_json(update.as_message())
     except LiveLimitError as exc:
         await _error(ws, "AUDIO_TOO_LONG", f"{exc} Nothing was processed.")
-        return
-    except TranscriptionError as exc:
-        await _error(ws, exc.code, f"{exc.message} Nothing was processed.")
         return
     except WebSocketDisconnect:
         return
 
-    if session.seconds < 0.5:
+    if call.seconds < 0.5:
         await _error(ws, "AUDIO_EMPTY", "No audio was received. Nothing was processed.")
         return
-    await _finish(ws, container, session, profile, channel, mode, bleep)
+    await _finish(ws, container, call, profile, channel, mode, bleep)
 
 
-async def _finish(ws, container, session, profile, channel, mode, bleep) -> None:
-    """The authoritative pass: transcribe the whole call, then the normal pipeline.
+async def _finish(ws, container, call, profile, channel, mode, bleep) -> None:
+    """The only pass: transcribe the whole call, then the normal pipeline.
 
     Each stage is reported as it starts: the model calls take most of the time on a CPU, and the
     protected transcript is ready long before they finish.
@@ -167,7 +116,7 @@ async def _finish(ws, container, session, profile, channel, mode, bleep) -> None
     async def progress(stage: str, details: dict) -> None:
         await ws.send_json({"type": "progress", "stage": stage, **details})
 
-    wav = session.wav_bytes()
+    wav = call.wav_bytes()
     try:
         await progress("transcribing", {})
     except Exception:  # noqa: BLE001 - the call was ended with "stop", so it is processed regardless

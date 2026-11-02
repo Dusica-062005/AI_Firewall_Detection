@@ -65,7 +65,7 @@ export class Inspector implements OnInit {
 
   /** Text, an audio file, or a live call. Audio is transcribed on the local backend and never stored. */
   protected readonly inputKind = signal<'text' | 'audio' | 'live'>('text');
-  /** Live redacted captions: microphone, or a recording streamed through the same live path. */
+  /** Live call: microphone, or a recording streamed through the same live path. Processed once at the end. */
   protected readonly live = inject(LiveCallService);
   protected readonly liveFile = signal<File | null>(null);
   protected readonly liveActive = computed(() => ['connecting', 'live', 'processing'].includes(this.live.state()));

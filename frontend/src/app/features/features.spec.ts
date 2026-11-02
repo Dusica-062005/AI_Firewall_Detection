@@ -109,23 +109,19 @@ describe('Inspector', () => {
     expect(el.querySelector('.placeholder-token')?.textContent).toBe('[PERSON_1]');
   });
 
-  it('shows live captions and then the whole-call result', async () => {
+  it('shows a live call without a transcript and then the whole-call result', async () => {
     const live = TestBed.inject(LiveCallService);
     const fixture = await setup();
     const component = fixture.componentInstance as unknown as { inputKind: Inspector['inputKind'] };
     component.inputKind.set('live');
     live.state.set('live');
     live.seconds.set(6);
-    live.captions.set([
-      { index: 0, text: 'My name is [PERSON_1].', withheld: false },
-      { index: 1, text: '[caption withheld: protection unavailable]', withheld: true },
-    ]);
     fixture.detectChanges();
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
     expect(text(el)).toContain('Live · 6 s');
-    expect(el.querySelectorAll('.caption').length).toBe(2);
-    expect(el.querySelector('.caption--withheld')).not.toBeNull();
+    expect(text(el)).toContain('No transcript is shown or made until you end the call');
+    expect(el.querySelector('.live-preview')).toBeNull();
     expect(text(el)).not.toContain('Transcribe and process');
 
     // After End call: each stage with its time, and the protected transcript before the models finish.

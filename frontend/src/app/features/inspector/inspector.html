@@ -24,8 +24,8 @@
 
         @if (inputKind() === 'live') {
           <p class="text-sm live-intro">
-            Speak like a caller. Captions appear every few seconds with names, IDs and numbers already replaced.
-            Captions stay on this computer; when you end the call, the whole call goes through the firewall once.
+            Speak like a caller. The call audio streams to the firewall on this computer and is only held in memory.
+            Nothing is transcribed during the call; when you end it, the whole call goes through the firewall once.
           </p>
           <div class="row wrap live-controls">
             @if (liveActive()) {
@@ -170,7 +170,7 @@
       @if (inputKind() === 'live' && live.state() !== 'idle') {
         <section class="card live-card" aria-live="polite">
           <div class="card-header">
-            <h2><svg class="icon" lucideIcon="mic" aria-hidden="true"></svg>Live captions</h2>
+            <h2><svg class="icon" lucideIcon="mic" aria-hidden="true"></svg>Live call</h2>
             <span class="live-status" [class.is-live]="live.state() === 'live'">
               @switch (live.state()) {
                 @case ('connecting') { Connecting… }
@@ -182,19 +182,15 @@
             </span>
           </div>
           <div class="card-body stack">
-            <p class="text-xs muted">Captions are a local preview: they never leave this computer and are not stored. The result below the captions comes from the full call.</p>
             @if (live.error(); as message) {
               <div class="alert alert-error"><svg class="icon" lucideIcon="circle-x" aria-hidden="true"></svg><span>{{ message }}</span></div>
             }
-            <div class="captions">
-              @for (line of live.captions(); track line.index) {
-                <p class="caption" [class.caption--withheld]="line.withheld">{{ line.text }}</p>
-              } @empty {
-                @if (live.state() === 'live' || live.state() === 'connecting') {
-                  <p class="text-sm muted">Waiting for speech…</p>
-                }
-              }
-            </div>
+            @if (live.state() === 'live' || live.state() === 'connecting') {
+              <p class="text-sm muted">
+                The call is in progress. No transcript is shown or made until you end the call; ending it processes the
+                whole call once. Cancel drops the audio without processing anything.
+              </p>
+            }
             @if (liveSteps().length && live.state() !== 'error') {
               <ol class="live-steps" aria-label="Processing the whole call">
                 @for (step of liveSteps(); track step.label) {

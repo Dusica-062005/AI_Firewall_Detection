@@ -6,8 +6,9 @@ process and send, and it proves the decision in the audit trail.
 ## Before the audience arrives
 
 1. Start the three services (`scripts\start-demo.ps1`, or the commands in the README).
-2. Optional: start Ollama with the model pulled (`ollama pull llama3.2:3b`) so local summaries
-   are generated. Without it, the demo still works and shows an honest "Unavailable" status.
+2. Start Ollama with the models pulled (`ollama pull llama3.2:3b`, plus `llama3.1:8b` and
+   `nomic-embed-text` if configured) so summaries are generated. If it goes down mid-demo,
+   detection and redaction still work and the UI shows an honest "Unavailable" status.
 3. Open http://localhost:4200 and check that the top bar shows **Firewall active**.
 4. For a clean dashboard, stop the backend, delete `backend/data/firewall.db`, and start it
    again. Policies are re-seeded automatically.

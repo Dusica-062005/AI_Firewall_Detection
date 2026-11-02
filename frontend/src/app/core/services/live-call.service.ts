@@ -4,16 +4,10 @@ import { AudioProcessResult, Channel, ProcessingMode } from '../models/api.model
 import { RuntimeConfigService } from './runtime-config.service';
 
 /**
- * Live redacted captions: streams microphone audio (or a recording, for a reliable demo) to the
- * local backend over a WebSocket and shows captions with protected values already replaced.
- * Captions stay on this computer; when the call ends the backend runs the normal pipeline once.
+ * Live call: streams microphone audio (or a recording, for a reliable demo) to the local backend
+ * over a WebSocket while the call happens. Nothing is transcribed during the call; when it ends
+ * the backend transcribes the whole call and runs the normal pipeline once.
  */
-
-export interface LiveCaption {
-  index: number;
-  text: string;
-  withheld: boolean;
-}
 
 export type LiveState = 'idle' | 'connecting' | 'live' | 'processing' | 'done' | 'error';
 export type LiveSource = 'microphone' | 'recording';
@@ -41,13 +35,6 @@ export interface LiveOptions {
 
 const TARGET_RATE = 16000;
 const SEND_EVERY_MS = 250;
-
-/** Apply one caption message: a new line, or a corrected version of an earlier one. */
-export function applyCaption(lines: LiveCaption[], message: LiveCaption): LiveCaption[] {
-  const next = lines.filter((line) => line.index !== message.index);
-  next.push({ index: message.index, text: message.text, withheld: message.withheld });
-  return next.sort((a, b) => a.index - b.index);
-}
 
 /** Resample float audio to 16 kHz and convert it to 16-bit PCM (linear interpolation). */
 export function toPcm16(samples: Float32Array, fromRate: number): Int16Array<ArrayBuffer> {
@@ -90,7 +77,6 @@ export class LiveCallService {
 
   readonly state = signal<LiveState>('idle');
   readonly source = signal<LiveSource | null>(null);
-  readonly captions = signal<LiveCaption[]>([]);
   readonly seconds = signal(0);
   readonly error = signal<string | null>(null);
   readonly result = signal<AudioProcessResult | null>(null);
@@ -180,7 +166,6 @@ export class LiveCallService {
   private async begin(source: LiveSource, options: LiveOptions, capture: (context: AudioContext) => Promise<void>): Promise<void> {
     this.cancel();
     this.source.set(source);
-    this.captions.set([]);
     this.seconds.set(0);
     this.error.set(null);
     this.result.set(null);
@@ -214,9 +199,6 @@ export class LiveCallService {
         switch (message.type) {
           case 'ready':
             resolve();
-            break;
-          case 'caption':
-            this.captions.update((lines) => applyCaption(lines, message));
             break;
           case 'status':
             this.seconds.set(message.seconds);

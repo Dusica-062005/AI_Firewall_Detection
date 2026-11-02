@@ -34,7 +34,7 @@ localhost. It has not had a formal security review. See [docs/threat-model.md](d
 | Python | 3.11 - 3.14 | Verified with 3.14.6 on Windows 11 |
 | Node.js | 22 LTS | Verified with 22.23.1 and npm 10.9.8 |
 | Angular CLI | 22 | Installed locally by `npm install`; use `npx ng` |
-| Ollama | optional | Needed only for local summaries. Detection and policy work without it. |
+| Ollama | required | Local summaries and the cloud stand-in. Detection and policy still work if it is down. |
 | Docker | optional | Only for the Compose alternative |
 
 ## Setup
@@ -49,8 +49,7 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-
+.\.venv\Scripts\python.exe -m spacy download en_core_web_md
 Copy-Item .env.example .env        # macOS/Linux: cp .env.example .env
 ```
 
@@ -86,7 +85,7 @@ The API location is read at runtime from `frontend/public/config.json`:
 { "apiBaseUrl": "http://localhost:8000/api" }
 ```
 
-### 3. Ollama 
+### 3. Ollama
 
 1. Install Ollama from https://ollama.com/download.
 2. Pull the configured model and make sure the service is running:
@@ -142,7 +141,6 @@ All settings live in `backend/.env`; see [backend/.env.example](backend/.env.exa
 | `RECEIVED_LOG_FILE` | `./data/received.log` | Every payload the mock receiver accepts; leak canaries measure against it |
 | `WHISPER_MODEL` / `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `base` / `cpu` / `int8` | Local transcription (faster-whisper) |
 | `MAX_AUDIO_SECONDS` / `MAX_AUDIO_BYTES` | `300` / `26214400` | Audio upload limits (only the audio routes accept large bodies); `MAX_AUDIO_SECONDS` also ends a live call |
-| `LIVE_CHUNK_SECONDS` / `LIVE_WINDOW_CHUNKS` | `4` / `3` | Live captions: seconds of audio per caption, and how many recent chunks detection looks back over |
 | `BLEEP_STYLE` | `tone` | Audio bleeping of protected words: `tone` (1 kHz) or `silence` |
 | `LIVE_ASSIST_BUDGET_S` / `POST_CALL_BUDGET_S` | `5` / `60` | Benchmark verdict and sizing budgets |
 | `AUTO_DRAFT_BREACH_REPORTS` | `true` | Draft a breach report automatically when a canary run leaks or a receipt shows a protected value left |
@@ -190,7 +188,7 @@ npx ng serve --port 4200
 | http://localhost:8000/api/health | Firewall health |
 | http://localhost:8000/docs | Interactive API documentation |
 | http://localhost:8100/health | Mock CloudLink receiver (simulated) |
-| http://localhost:11434 | Ollama (optional) |
+| http://localhost:11434 | Ollama |
 
 ### Docker Compose (optional)
 
@@ -263,16 +261,13 @@ reporting a leak rate it did not measure.
   locally, then processed like text. With "Bleep protected words" (WAV only) the response also
   contains the recording with every tokenized value replaced by a tone.
 - **Live call (Inspector > Live call):** speak into the microphone, or stream a recording at
-  real-time pace as a reliable demo. Audio goes over a WebSocket to the local backend, is
-  transcribed in chunks (`LIVE_CHUNK_SECONDS`), and captions appear with names, IDs and every
-  5+ digit number already replaced. Detection looks back over the last `LIVE_WINDOW_CHUNKS` chunks,
-  so a value split across chunks is caught and earlier captions are corrected. Captions never leave
-  the computer and are not stored. Nothing reaches the local model, the cloud, the audit trail or a
-  receipt until you select End call: then the whole call is transcribed and processed once, like
-  an uploaded file (summary, routing, receipt and optional bleep). Each step shows with its time,
-  and the final protected transcript appears within seconds while the AI summaries (most of the
-  wait on a CPU) are still running. Cancel processes nothing. If
-  detection fails, the caption is withheld instead of shown raw.
+  real-time pace as a reliable demo. Audio goes over a WebSocket to the local backend and is only
+  held in memory while the call runs; the page shows the elapsed time. There is no live
+  transcription and no captions: nothing is transcribed, detected, sent to a model or the cloud,
+  audited or receipted during the call. When you select End call, the whole call is transcribed
+  and processed once, like an uploaded file (summary, routing, receipt and optional bleep). Each
+  step shows with its time, and the final protected transcript appears within seconds while the
+  AI summaries (most of the wait on a CPU) are still running. Cancel processes nothing.
 - **Benchmark (Measurements > Benchmark):** times the real pipeline per stage (n, p50, p95) and
   throughput per concurrency level on this machine, and gives the NFR-2 verdict: real-time capable
   (warm p95 within `LIVE_ASSIST_BUDGET_S`) or post-call wrap-up. Each call also writes an audit
@@ -290,7 +285,7 @@ reporting a leak rate it did not measure.
 - **Local model down:** cloud egress fails closed too (NFR-5); detection and redaction still work.
 
 **Roadmap (not built):** a real Mitel Edge / CloudLink integration (the receiver is a mock), real
-telephony integration (live captions take the browser microphone, not a phone line), and
+telephony integration (live calls take the browser microphone, not a phone line), and
 protection against re-identification from quasi-identifiers ("the only cardiologist in a small
 town ...").
 
@@ -310,20 +305,21 @@ town ...").
    synthetic appendix.
 7. Trust & Controls > Verify chain: CHAIN OK.
 8. Inspector > Live call: stream `backend/tests/fixtures/audio/appointment.wav` (or speak "my name
-   is John Smith, my patient ID is P 9482913"). Captions show `[PERSON_1]` and `[PATIENT_ID_1]`;
-   the raw values never appear. Select End call (the recording ends it by itself): the full result
-   and one receipt follow. Start again and select Cancel: no receipt is added.
+   is John Smith, my patient ID is P 9482913"). Only the elapsed time shows while the call runs.
+   Select End call (the recording ends it by itself): the protected transcript shows
+   `[PERSON_1]` and `[PATIENT_ID_1]`, then the full result and one receipt follow. Start again and
+   select Cancel: no receipt is added.
 
 ## Tests
 
 ```powershell
-# Backend: 286 tests (unit, integration, security). Uses real Presidio, a stub Ollama, a stub
+# Backend: 287 tests (unit, integration, security). Uses real Presidio, a stub Ollama, a stub
 # transcriber and the in-process mock receiver. No network or credentials needed. One test
 # (marked slow) runs real faster-whisper and is skipped when the model is not cached.
 cd backend
 .\.venv\Scripts\python.exe -m pytest
 
-# Frontend: 27 tests (Vitest via the Angular unit-test builder).
+# Frontend: 26 tests (Vitest via the Angular unit-test builder).
 cd frontend
 npx ng test --watch=false
 
