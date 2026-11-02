@@ -27,7 +27,7 @@ def test_patient_id_is_detected_with_exact_span(analyzer):
 
 
 def test_patient_id_with_a_space_after_the_prefix(analyzer):
-    # "P 9482913": a spoken ID, or a live-transcription chunk boundary inside the ID.
+    # "P 9482913": how a spoken ID is often transcribed.
     ids = by_type(analyzer.analyze("My patient ID is P 9482913, thanks."), "PATIENT_ID")
     assert [i.value for i in ids] == ["P 9482913"]
 

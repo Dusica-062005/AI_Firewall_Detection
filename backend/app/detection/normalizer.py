@@ -41,6 +41,8 @@ ID_CUES = {"id", "number", "patient", "mrn", "aadhaar", "phone", "mobile"}
 FIELD_CUES = ID_CUES | {"date", "birth", "dob", "born", "email", "account", "card", "ssn", "sin"}
 CUE_WINDOW_WORDS = 6
 SPLIT_MAX_GAP_WORDS = 8
+# "P972. Sorry, the line dropped. It's 2916." has two sentence ends between the parts.
+SPLIT_MAX_SENTENCE_ENDS = 2
 # A first part shorter than this cannot be an identifier on its own, so a following digit
 # group is treated as its continuation. Longer first parts are left alone.
 SPLIT_MAX_FIRST_DIGITS = 3
@@ -243,7 +245,7 @@ def _join_split_ids(chars: list[tuple[str, int, int]]) -> list[tuple[str, int, i
             continue
         if not _PAUSE.search(gap):
             continue  # "14 July 1999": parts of one value; a split ID has a pause between its parts
-        if len(_WORD.findall(gap)) > SPLIT_MAX_GAP_WORDS or len(_SENTENCE_END.findall(gap)) > 1:
+        if len(_WORD.findall(gap)) > SPLIT_MAX_GAP_WORDS or len(_SENTENCE_END.findall(gap)) > SPLIT_MAX_SENTENCE_ENDS:
             continue
         if len(first.group(2)) + len(second.group(2)) > SPLIT_MAX_TOTAL_DIGITS:
             continue

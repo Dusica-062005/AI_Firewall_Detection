@@ -75,6 +75,21 @@ def test_split_id_across_a_sentence_boundary(analyzer):
     assert ids[0].value == "P48. Sorry, then 2913"
 
 
+def test_split_id_with_a_filler_sentence_between_the_parts(analyzer):
+    # Found by the canary runs: the caller apologises in a sentence of its own.
+    text = "My patient ID is P972. Sorry, the line dropped. It's 2916."
+    assert "P9722916" in normalize_numbers(text).text
+    ids = by_type(analyzer.analyze(text, normalize=True), "PATIENT_ID")
+    assert [i.value for i in ids] == ["P972. Sorry, the line dropped. It's 2916"]
+    spoken = "Patient ID P947. Sorry, the line dropped. It's double zero four zero."
+    assert "P9470040" in normalize_numbers(spoken).text
+
+
+def test_split_join_stops_after_two_sentence_ends():
+    text = "My patient ID is P972. Sorry. The line dropped. It's 2916."
+    assert "P9722916" not in normalize_numbers(text).text
+
+
 def test_split_join_stops_at_another_field():
     # Found by the canary runs: spoken digits followed by a date were glued to the date.
     text = "My number is nine four zero eight, date of birth 14 July 1999."
